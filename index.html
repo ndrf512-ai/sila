@@ -88,6 +88,24 @@
     .loading .bar { width: 220px; height: 2px; background: rgba(255, 255, 255, .08); }
     .loading .bar i { display: block; height: 100%; width: 0; background: var(--gold); transition: width .2s; }
     #fade { position: fixed; inset: 0; background: #000; opacity: 1; pointer-events: none; transition: opacity 1.6s; z-index: 5; }
+    body.cmd #bTablet, body.cmd #bRun, body.cmd #bView { display: none; }
+    @media (pointer: coarse) {
+      #cmdbar { left: max(10px, env(safe-area-inset-left)); transform: none; width: calc(100vw - 130px); bottom: 8px; }
+      #chips { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start; pointer-events: auto; scrollbar-width: none; }
+      #chips::-webkit-scrollbar { display: none; }
+      .chip { flex: 0 0 auto; }
+      body.cmd #subs { bottom: 112px; opacity: .55; }
+      body.cmd #proposal { bottom: 112px; }
+    }
+    @media (max-height: 520px) {
+      .card { padding: 14px 16px 12px; }
+      .card h1 { font-size: 22px; }
+      .card h2 { margin-bottom: 8px; font-size: 11px; }
+      .card p { font-size: 13px; margin: 5px 0; }
+      .card .ex, .card .pc { display: none; }
+      .card .row { margin-top: 8px; }
+      #subs { bottom: 128px; }
+    }
     @media (max-width: 720px) { .sub { font-size: 13.5px; } #subs { bottom: 170px; width: calc(100vw - 140px); } .card h1 { font-size: 26px; } #proposal { bottom: 196px; } }
   </style>
 </head>
@@ -126,13 +144,13 @@
     <div class="card">
       <h1>СИЛОВОЙ ОТРЯД</h1>
       <h2>Отдельный отряд «Гранит» • смена на площади Единства</h2>
+      <div class="row" style="margin:0 0 6px"><button class="btn gold on" id="startBtn">Начать смену</button></div>
       <p>Вы — командир подразделения. Вы не расставляете людей по точкам: вы ставите задачу своими словами, а заместитель и старшие групп решают, как её выполнить. Они докладывают, предлагают, ошибаются и работают, даже когда вас нет рядом.</p>
       <p>Откройте рацию (кнопка <b>РАЦИЯ</b>, на ПК — <b>T</b> или <b>Enter</b>) и скажите, что нужно. Можно голосом — удерживайте кнопку рации (на ПК — <b>R</b>). «Эта улица», «здесь», «справа» — по тому, куда вы смотрите.</p>
       <div class="ex">«Перекройте эту улицу и не пропускайте толпу к административному зданию»</div>
       <div class="ex">«Следите за переулками. Если заметите организаторов — сообщите мне»</div>
       <div class="ex">«Двое со мной, остальные держат проход»</div>
-      <p style="font-size:13px;color:#8e9aa0">ПК: WASD — ходьба, Shift — бег, мышь — взгляд, Tab — планшет, Y/N — ответ на предложение, V — вид со стороны, Esc — меню.</p>
-      <div class="row"><button class="btn gold on" id="startBtn">Начать смену</button></div>
+      <p class="pc" style="font-size:13px;color:#8e9aa0">ПК: WASD — ходьба, Shift — бег, мышь — взгляд, Tab — планшет, Y/N — ответ на предложение, V — вид со стороны, Esc — меню.</p>
     </div>
   </div>
 

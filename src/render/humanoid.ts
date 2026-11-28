@@ -237,7 +237,7 @@ function buildTemplate(outfit: Outfit, lod: 0 | 1): THREE.BufferGeometry {
     for (const sx of [1, -1]) {
       b.add(new THREE.SphereGeometry(0.022, 6, 4), S.skin, at(sx * 0.098, 1.685, 0.01, 0, 0, 0, 0.5, 1, 0.9), one(B.head));
       b.add(new THREE.SphereGeometry(0.019, 8, 6), S.dark, at(sx * 0.036, 1.703, 0.093, 0, 0, 0, 1.2, 0.75, 0.6), one(B.head));
-      b.add(new THREE.SphereGeometry(0.011, 6, 4), S.accent2 === S.accent2 ? S.dark : S.dark, at(sx * 0.036, 1.704, 0.101), one(B.head));
+      b.add(new THREE.SphereGeometry(0.011, 6, 4), S.dark, at(sx * 0.036, 1.704, 0.101), one(B.head));
       b.add(new THREE.BoxGeometry(0.042, 0.012, 0.016), S.hair, at(sx * 0.037, 1.728, 0.103, 0, 0, sx * 0.14), one(B.head));
       b.add(new THREE.SphereGeometry(0.03, 6, 4), S.skin, at(sx * 0.05, 1.655, 0.085, 0, 0, 0, 1, 0.6, 0.6), one(B.head));
     }

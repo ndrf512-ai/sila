@@ -330,6 +330,7 @@ class Game {
     this.gazeFrozen = { ...this.gaze };
     this.sim.gaze = this.gazeFrozen.point;
     $('cmdbar').classList.add('open');
+    document.body.classList.add('cmd');
     document.exitPointerLock?.();
     this.vm.setMode('radio');
     this.refreshChips();
@@ -341,6 +342,7 @@ class Game {
   private closeCmd() {
     this.cmdOpen = false;
     $('cmdbar').classList.remove('open');
+    document.body.classList.remove('cmd');
     $<HTMLInputElement>('cmdinput').blur();
     this.vm.setMode(this.vm.tabletOpen ? 'tablet' : 'none');
   }

@@ -36,7 +36,7 @@ aapt2 compile --dir "$WRAP/res" -o "$OUT/compiled/res.zip"
 aapt2 link -I "$PLATFORM" \
   --manifest "$WRAP/AndroidManifest.xml" \
   --min-sdk-version 23 --target-sdk-version 34 \
-  --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" \
+  --version-code "$VERSION_CODE" --version-name "$VERSION_NAME" --replace-version \
   -A "$OUT/assets" \
   --java "$OUT/gen" \
   -o "$OUT/base.apk" \
