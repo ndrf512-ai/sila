@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b0e11" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" href="./icon-192.png" />
+  <title>Силовой отряд</title>
+  <style>
+    :root {
+      --ink: #d7dde0; --dim: #8e9aa0; --gold: #c9a95c; --red: #b8402f; --blue: #6fb4ff; --panel: rgba(10, 14, 17, 0.72);
+      --line: rgba(201, 169, 92, 0.35); --g1: #7ac3ff; --g2: #9ad8ff; --hq: #e6c27a; --ally: #a6e08a;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0e11; color: var(--ink); font-family: "Roboto Condensed", "Arial Narrow", "Segoe UI", Roboto, sans-serif; }
+    canvas#gl { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; touch-action: none; }
+    .hud { position: fixed; inset: 0; pointer-events: none; user-select: none; -webkit-user-select: none; }
+    .hud * { pointer-events: none; }
+    .hud .on { pointer-events: auto; }
+
+    #objective { position: absolute; left: max(16px, env(safe-area-inset-left)); top: 14px; max-width: min(520px, 60vw); font-size: 13px; letter-spacing: .02em; color: var(--dim); transition: opacity 1.2s; text-shadow: 0 1px 2px #000; }
+    #objective b { color: var(--gold); font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: .12em; display: block; margin-bottom: 2px; }
+    #clock { position: absolute; right: max(16px, env(safe-area-inset-right)); top: 14px; font-size: 12px; color: var(--dim); text-shadow: 0 1px 2px #000; letter-spacing: .08em; }
+
+    #subs { position: absolute; left: max(16px, env(safe-area-inset-left)); bottom: 108px; width: min(620px, 74vw); display: flex; flex-direction: column; gap: 4px; }
+    .sub { font-size: 15px; line-height: 1.32; text-shadow: 0 1px 3px #000, 0 0 6px #000; transition: opacity .8s, transform .3s; }
+    .sub .who { font-weight: 700; margin-right: 6px; }
+    .sub.radio .who::before { content: "◉ "; color: #7fd18a; font-size: 10px; vertical-align: 2px; }
+    .sub.voice .who::before { content: "• "; color: var(--dim); }
+    .sub.player { color: #e9e2c8; }
+    .sub.chatter { font-size: 13px; color: #b9c3c7; }
+    .sub.garbled { color: #a9a9a0; font-style: italic; }
+    .sub.hq .who { color: var(--hq); }
+    .sub.fade { opacity: 0; }
+
+    #crosshair { position: absolute; left: 50%; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: rgba(230, 230, 220, .7); box-shadow: 0 0 3px #000; }
+    #gazeTag { position: absolute; left: 50%; top: 50%; transform: translate(14px, 10px); font-size: 12px; color: var(--gold); text-shadow: 0 1px 2px #000; white-space: nowrap; }
+    #lookTag { position: absolute; left: 50%; top: 50%; transform: translate(-50%, 22px); font-size: 12px; color: var(--ink); text-shadow: 0 1px 2px #000; white-space: nowrap; opacity: .85; text-align: center; }
+    #lookTag small { color: var(--dim); display: block; }
+
+    #proposal { position: absolute; left: 50%; bottom: 112px; transform: translateX(-50%); display: none; gap: 8px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; max-width: min(640px, 92vw); }
+    #proposal .txt { font-size: 14px; padding-right: 4px; }
+    .btn { pointer-events: auto; border: 1px solid var(--line); background: rgba(30, 36, 40, .85); color: var(--ink); border-radius: 8px; padding: 8px 12px; font: inherit; font-size: 14px; cursor: pointer; white-space: nowrap; }
+    .btn:active { transform: scale(.97); }
+    .btn.yes { border-color: rgba(122, 200, 140, .6); }
+    .btn.no { border-color: rgba(200, 120, 110, .5); }
+    .btn.gold { border-color: var(--gold); color: #f2e6c4; }
+
+    #cmdbar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); width: min(880px, 96vw); display: none; flex-direction: column; gap: 8px; }
+    #cmdbar.open { display: flex; }
+    #chips { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; }
+    .chip { pointer-events: auto; background: rgba(20, 26, 30, .86); border: 1px solid rgba(160, 170, 175, .25); color: var(--ink); border-radius: 16px; padding: 7px 12px; font-size: 13px; cursor: pointer; }
+    .chip:active { background: rgba(60, 70, 75, .9); }
+    #cmdrow { display: flex; gap: 6px; align-items: center; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 6px; }
+    #cmdrow .ch { font-size: 11px; color: var(--gold); letter-spacing: .1em; padding: 0 6px; white-space: nowrap; }
+    #cmdinput { pointer-events: auto; flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: #f0ead6; font: inherit; font-size: 16px; padding: 8px 6px; }
+    #cmdinput::placeholder { color: #6f7b80; }
+
+    #touch { position: absolute; inset: 0; display: none; }
+    #touch.show { display: block; }
+    #joyBase { position: absolute; width: 120px; height: 120px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, .15); background: rgba(255, 255, 255, .03); display: none; }
+    #joyKnob { position: absolute; width: 52px; height: 52px; border-radius: 50%; background: rgba(255, 255, 255, .14); border: 1px solid rgba(255, 255, 255, .25); display: none; }
+    .tbtn { position: absolute; pointer-events: auto; border-radius: 50%; display: flex; align-items: center; justify-content: center; text-align: center; font-size: 11px; letter-spacing: .06em; color: #e6e2d4; background: rgba(16, 20, 24, .55); border: 1px solid rgba(201, 169, 92, .45); }
+    #bRadio { width: 84px; height: 84px; right: max(22px, env(safe-area-inset-right)); bottom: 96px; font-size: 12px; }
+    #bRadio.live { background: rgba(120, 30, 24, .7); border-color: #ff8a70; }
+    #bTablet { width: 58px; height: 58px; right: max(118px, calc(env(safe-area-inset-right) + 96px)); bottom: 28px; }
+    #bRun { width: 58px; height: 58px; right: max(28px, env(safe-area-inset-right)); bottom: 22px; }
+    #bRun.on { border-color: #7fd18a; }
+    #bMenu { width: 40px; height: 40px; right: max(16px, env(safe-area-inset-right)); top: 40px; font-size: 16px; }
+    #bView { width: 46px; height: 46px; right: max(190px, calc(env(safe-area-inset-right) + 170px)); bottom: 34px; font-size: 10px; }
+
+    .screen { position: fixed; inset: 0; display: none; align-items: center; justify-content: center; background: radial-gradient(ellipse at 50% 40%, rgba(20, 26, 30, .86), rgba(5, 7, 9, .96)); z-index: 10; padding: 16px; }
+    .screen.show { display: flex; }
+    .card { width: min(720px, 100%); max-height: 100%; overflow: auto; background: rgba(12, 16, 19, .92); border: 1px solid var(--line); border-radius: 14px; padding: 22px 22px 18px; box-shadow: 0 10px 40px rgba(0, 0, 0, .6); }
+    .card h1 { margin: 0 0 2px; font-size: 34px; letter-spacing: .16em; font-weight: 700; color: #ece3c6; }
+    .card h2 { margin: 0 0 14px; font-size: 13px; letter-spacing: .26em; font-weight: 500; color: var(--gold); text-transform: uppercase; }
+    .card p { margin: 8px 0; color: #b9c2c6; line-height: 1.45; font-size: 15px; }
+    .card .ex { font-size: 13px; color: #d6cfb6; border-left: 2px solid var(--line); padding: 2px 10px; margin: 4px 0; }
+    .card .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 14px; }
+    .card table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 8px 0; }
+    .card td { padding: 5px 4px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
+    .card td:last-child { text-align: right; color: #ece3c6; }
+    .grade { font-size: 22px; color: var(--gold); letter-spacing: .1em; margin: 6px 0; }
+    label.set { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 8px 0; font-size: 15px; pointer-events: auto; }
+    label.set input[type=range] { width: 50%; }
+    .loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 10px; background: #0b0e11; z-index: 20; color: var(--dim); font-size: 13px; letter-spacing: .2em; }
+    .loading .bar { width: 220px; height: 2px; background: rgba(255, 255, 255, .08); }
+    .loading .bar i { display: block; height: 100%; width: 0; background: var(--gold); transition: width .2s; }
+    #fade { position: fixed; inset: 0; background: #000; opacity: 1; pointer-events: none; transition: opacity 1.6s; z-index: 5; }
+    @media (max-width: 720px) { .sub { font-size: 13.5px; } #subs { bottom: 170px; width: calc(100vw - 140px); } .card h1 { font-size: 26px; } #proposal { bottom: 196px; } }
+  </style>
+</head>
+<body>
+  <canvas id="gl"></canvas>
+  <div id="fade"></div>
+  <div class="hud" id="hud">
+    <div id="objective"></div>
+    <div id="clock"></div>
+    <div id="crosshair"></div>
+    <div id="gazeTag"></div>
+    <div id="lookTag"></div>
+    <div id="subs"></div>
+    <div id="proposal"><span class="txt"></span><button class="btn yes on" id="pYes">Да</button><button class="btn no on" id="pNo">Нет</button></div>
+    <div id="touch">
+      <div id="joyBase"></div><div id="joyKnob"></div>
+      <div class="tbtn on" id="bRadio">РАЦИЯ</div>
+      <div class="tbtn on" id="bTablet">ПЛАН-<br>ШЕТ</div>
+      <div class="tbtn on" id="bRun">БЕГ</div>
+      <div class="tbtn on" id="bView">ВИД</div>
+      <div class="tbtn on" id="bMenu">≡</div>
+    </div>
+    <div id="cmdbar">
+      <div id="chips"></div>
+      <div id="cmdrow" class="on">
+        <span class="ch" id="cmdch">РАЦИЯ</span>
+        <input id="cmdinput" class="on" autocomplete="off" autocapitalize="sentences" spellcheck="false" placeholder="Приказ своими словами…" />
+        <button class="btn on" id="cmdMic" title="Сказать голосом">🎙</button>
+        <button class="btn gold on" id="cmdSend">Передать</button>
+        <button class="btn on" id="cmdClose">✕</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="screen show" id="title">
+    <div class="card">
+      <h1>СИЛОВОЙ ОТРЯД</h1>
+      <h2>Отдельный отряд «Гранит» • смена на площади Единства</h2>
+      <p>Вы — командир подразделения. Вы не расставляете людей по точкам: вы ставите задачу своими словами, а заместитель и старшие групп решают, как её выполнить. Они докладывают, предлагают, ошибаются и работают, даже когда вас нет рядом.</p>
+      <p>Откройте рацию (кнопка <b>РАЦИЯ</b>, на ПК — <b>T</b> или <b>Enter</b>) и скажите, что нужно. Можно голосом — удерживайте кнопку рации (на ПК — <b>R</b>). «Эта улица», «здесь», «справа» — по тому, куда вы смотрите.</p>
+      <div class="ex">«Перекройте эту улицу и не пропускайте толпу к административному зданию»</div>
+      <div class="ex">«Следите за переулками. Если заметите организаторов — сообщите мне»</div>
+      <div class="ex">«Двое со мной, остальные держат проход»</div>
+      <p style="font-size:13px;color:#8e9aa0">ПК: WASD — ходьба, Shift — бег, мышь — взгляд, Tab — планшет, Y/N — ответ на предложение, V — вид со стороны, Esc — меню.</p>
+      <div class="row"><button class="btn gold on" id="startBtn">Начать смену</button></div>
+    </div>
+  </div>
+
+  <div class="screen" id="menu">
+    <div class="card">
+      <h2>Пауза</h2>
+      <label class="set">Голоса (синтез речи)<input type="checkbox" id="setVoice" checked /></label>
+      <label class="set">Громкость<input type="range" id="setVol" min="0" max="1" step="0.05" value="0.9" /></label>
+      <label class="set">Чувствительность взгляда<input type="range" id="setSens" min="0.3" max="2.5" step="0.05" value="1" /></label>
+      <label class="set">Качество графики
+        <select id="setQ" class="btn on"><option value="auto">Авто</option><option value="low">Низкое</option><option value="mid">Среднее</option><option value="high">Высокое</option></select></label>
+      <div class="row"><button class="btn gold on" id="resumeBtn">Продолжить</button><button class="btn on" id="exitBtn">Выйти</button></div>
+      <p style="font-size:13px">Примеры приказов: «Держите этот район. Я ухожу на соседнюю улицу», «Оставайтесь здесь, пока ситуация не стабилизируется», «Разделитесь. Основная группа идёт со мной, остальные контролируют площадь», «Задержите организатора, но аккуратно», «Отставить».</p>
+    </div>
+  </div>
+
+  <div class="screen" id="debrief"><div class="card" id="debriefCard"></div></div>
+  <div class="loading" id="loading"><div>ГРАНИТ • ЗАГРУЗКА</div><div class="bar"><i id="loadbar"></i></div></div>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>
