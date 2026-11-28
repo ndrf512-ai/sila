@@ -14,6 +14,9 @@ import * as T from './textures';
 
 const rng = new Rng(99);
 
+/** Дистанция подробной модели (на телефоне меньше). */
+export const LOD = { near: 26 };
+
 // ------------------------------------------------------------------ палитры
 
 const UNIFORM = { top: 0x5b6878, bottom: 0x4c5866, armor: 0x444d57, helmet: 0x4a535d, boots: 0x1f2023, gloves: 0x242527, dark: 0x1a1b1d };
@@ -208,7 +211,7 @@ export class Actor {
     if (!vis) return;
     root.position.set(x, 0, z);
     root.rotation.y = Math.PI - yaw;
-    const near = d < 26;
+    const near = d < LOD.near;
     this.char.mesh0.visible = near;
     this.char.mesh1.visible = !near;
     this.char.mesh0.castShadow = d < 30;

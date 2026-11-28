@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { Sim } from './sim/sim';
 import { City } from './render/city';
-import { Actors } from './render/actors';
+import { Actors, LOD } from './render/actors';
 import { ViewModel } from './render/viewmodel';
 import { Sound } from './audio/sound';
 import { Voices, Listener2, native, onNative } from './audio/voice';
@@ -24,14 +24,63 @@ const store = {
 
 const isTouch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
 
+/** Прошлый запуск оборвался посреди игры (сбой видеодрайвера / белый экран) — включаем щадящий режим. */
+const crashedLastTime = store.get('running', '0') === '1';
+if (crashedLastTime) {
+  if (store.get('quality', 'auto') !== 'low') store.set('quality', 'low');
+  store.set('scale', String(Math.min(parseFloat(store.get('scale', '1')), 0.7)));
+}
+
 function detectQuality(): Quality {
   const s = store.get('quality', 'auto');
   if (s === 'low' || s === 'mid' || s === 'high') return s;
-  const cores = navigator.hardwareConcurrency || 4;
-  const mem = (navigator as any).deviceMemory || 4;
-  if (!isTouch) return 'high';
-  if (cores <= 4 || mem <= 3) return 'low';
-  return 'mid';
+  // на телефонах по умолчанию — щадящая графика: видеочип не перегревается и не сбрасывает контекст
+  return isTouch ? 'low' : 'high';
+}
+
+/** Предел пикселей кадра для качества: на телефоне — не больше ~HD. */
+const PIXEL_BUDGET: Record<Quality, number> = { low: 650_000, mid: 1_150_000, high: 3_000_000 };
+
+/** Проверка WebGL до запуска: что доступно и какой видеочип. */
+function probeGL(): { webgl2: boolean; webgl1: boolean; gpu: string } {
+  const out = { webgl2: false, webgl1: false, gpu: '' };
+  try {
+    const c = document.createElement('canvas');
+    const g2 = c.getContext('webgl2', { failIfMajorPerformanceCaveat: false });
+    out.webgl2 = !!g2;
+    (g2 as any)?.getExtension('WEBGL_lose_context')?.loseContext();
+  } catch { /* нет */ }
+  try {
+    const c = document.createElement('canvas');
+    const g1 = (c.getContext('webgl') || c.getContext('experimental-webgl')) as WebGLRenderingContext | null;
+    out.webgl1 = !!g1;
+    if (g1) {
+      const ext = g1.getExtension('WEBGL_debug_renderer_info');
+      out.gpu = ext ? String(g1.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : String(g1.getParameter(g1.RENDERER));
+      g1.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+  } catch { /* нет */ }
+  return out;
+}
+
+/** Создание рендера: несколько попыток с более щадящими параметрами, каждый раз на новом холсте. */
+function createRenderer(q: Quality): THREE.WebGLRenderer {
+  const tries: THREE.WebGLRendererParameters[] = [
+    { antialias: q === 'high', powerPreference: 'high-performance' },
+    { antialias: false, powerPreference: 'default' },
+    { antialias: false, powerPreference: 'low-power', precision: 'mediump' },
+  ];
+  let last: unknown = null;
+  for (const t of tries) {
+    const old = $('gl') as HTMLCanvasElement;
+    const canvas = document.createElement('canvas');
+    canvas.id = 'gl';
+    old.replaceWith(canvas);
+    try {
+      return new THREE.WebGLRenderer({ canvas, stencil: false, failIfMajorPerformanceCaveat: false, ...t });
+    } catch (e) { last = e; }
+  }
+  throw last ?? new Error('WebGL недоступен');
 }
 
 class Game {
@@ -72,24 +121,59 @@ class Game {
   private nextDistantSiren = 40;
   private frameMs = 16;
   private lookTarget: Member | Civilian | null = null;
+  /** Динамическое разрешение: доля от бюджета пикселей. */
+  private scale = Math.max(0.5, Math.min(1, parseFloat(store.get('scale', '1')) || 1));
+  private slowT = 0;
+  private fastT = 0;
+  private lostOnPurpose = false;
+  private contextLost = false;
 
   constructor() {
-    const canvas = $('gl') as HTMLCanvasElement;
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: this.quality !== 'low', powerPreference: 'high-performance', stencil: false });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.quality === 'high' ? 2 : this.quality === 'mid' ? 1.4 : 1));
+    this.renderer = createRenderer(this.quality);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.15;
     this.renderer.shadowMap.enabled = this.quality !== 'low';
-    this.renderer.shadowMap.type = this.quality === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    this.renderer.shadowMap.type = this.quality === 'high' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
     this.renderer.autoClear = false;
     window.addEventListener('resize', () => this.resize());
     this.resize();
+    const canvas = this.renderer.domElement;
+    canvas.addEventListener('webglcontextlost', () => this.onContextLost());
+    canvas.addEventListener('webglcontextrestored', () => this.onContextRestored());
+  }
+
+  /** Видеочип не справился и сбросил контекст: снижаем нагрузку, ждём восстановления. */
+  private onContextLost() {
+    if (this.lostOnPurpose) return;
+    this.contextLost = true;
+    store.set('quality', 'low');
+    store.set('scale', String(Math.max(0.5, this.scale * 0.7)));
+    showFatal('Видеочип не справился с нагрузкой. Включаю щадящую графику…', false);
+    // если контекст не вернётся — нужен полный перезапуск приложения
+    setTimeout(() => { if (this.contextLost) showFatal('Графика остановилась из-за перегрузки видеочипа. Щадящий режим уже включён — перезапустите игру.', true); }, 5000);
+  }
+  private onContextRestored() {
+    this.contextLost = false;
+    hideFatal();
+    this.scale = Math.max(0.5, this.scale * 0.7);
+    this.resize();
+  }
+
+  /** Сменить качество: аккуратно освобождаем контекст до перезагрузки, иначе WebView может не дать новый. */
+  changeQuality(q: string) {
+    store.set('quality', q);
+    store.set('scale', '1');
+    store.set('running', '0');
+    this.lostOnPurpose = true;
+    try { this.renderer.dispose(); this.renderer.forceContextLoss(); } catch { /* уже потерян */ }
+    setTimeout(() => location.reload(), 350);
   }
 
   async load(progress: (f: number) => void) {
     const step = () => new Promise((r) => setTimeout(r, 16));
     this.setupSky(); progress(0.15); await step();
+    LOD.near = this.quality === 'low' ? 15 : this.quality === 'mid' ? 22 : 28;
     this.city = new City(this.quality); this.scene.add(this.city.root); progress(0.55); await step();
     this.actors = new Actors(this.sim); this.scene.add(this.actors.group);
     this.actors.onStep = (p, s, kind) => {
@@ -108,6 +192,9 @@ class Game {
 
   private resize() {
     const w = window.innerWidth, h = window.innerHeight;
+    const maxDpr = this.quality === 'high' ? 2 : this.quality === 'mid' ? 1.25 : 1;
+    const budgetDpr = Math.sqrt(PIXEL_BUDGET[this.quality] / Math.max(1, w * h));
+    this.renderer.setPixelRatio(Math.max(0.35, Math.min(window.devicePixelRatio, maxDpr, budgetDpr) * this.scale));
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.fov = w < h ? 82 : 72;
@@ -145,12 +232,15 @@ class Game {
     this.scene.fog = new THREE.FogExp2(0x7c818c, this.quality === 'low' ? 0.0115 : 0.0095);
     this.scene.background = new THREE.Color(0x3a3f4a);
     // окружение для отражений из неба
-    const pm = new THREE.PMREMGenerator(this.renderer);
-    const envScene = new THREE.Scene();
-    envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), skyMat.clone()));
-    this.scene.environment = pm.fromScene(envScene, 0.04).texture;
-    this.scene.environmentIntensity = 0.7;
-    const hemi = new THREE.HemisphereLight(0xa8b8cc, 0x3a342e, 1.55);
+    if (this.quality !== 'low') {
+      const pm = new THREE.PMREMGenerator(this.renderer);
+      const envScene = new THREE.Scene();
+      envScene.add(new THREE.Mesh(new THREE.SphereGeometry(10, 32, 16), skyMat.clone()));
+      this.scene.environment = pm.fromScene(envScene, 0.04).texture;
+      this.scene.environmentIntensity = 0.7;
+      pm.dispose();
+    }
+    const hemi = new THREE.HemisphereLight(0xa8b8cc, 0x3a342e, this.quality === 'low' ? 1.85 : 1.55);
     this.scene.add(hemi);
     this.sun = new THREE.DirectionalLight(0xffc49a, 1.6);
     this.sun.position.copy(sunDir).multiplyScalar(80);
@@ -194,7 +284,7 @@ class Game {
     $<HTMLInputElement>('setSens').value = String(this.sens);
     $<HTMLInputElement>('setSens').addEventListener('input', (e) => { this.sens = parseFloat((e.target as HTMLInputElement).value); store.set('sens', String(this.sens)); });
     $<HTMLSelectElement>('setQ').value = store.get('quality', 'auto');
-    $<HTMLSelectElement>('setQ').addEventListener('change', (e) => { store.set('quality', (e.target as HTMLSelectElement).value); location.reload(); });
+    $<HTMLSelectElement>('setQ').addEventListener('change', (e) => this.changeQuality((e.target as HTMLSelectElement).value));
     $('cmdMic').addEventListener('pointerdown', (e) => { e.preventDefault(); this.startPTT(); });
     $('cmdMic').addEventListener('pointerup', () => this.stopPTT());
     if (!this.listener.available) $('cmdMic').style.display = 'none';
@@ -309,6 +399,7 @@ class Game {
     this.sound.bus({ x: 61.5, z: 32.6 });
     if (isTouch && !native()) { try { await document.documentElement.requestFullscreen?.(); await (screen.orientation as any)?.lock?.('landscape'); } catch { /* не поддерживается */ } }
     this.started = true;
+    store.set('running', '1');
     this.introT = 0;
     this.sim.paused = false;
     this.sim.player.yaw = this.yaw;
@@ -497,15 +588,32 @@ class Game {
 
   private loop = () => {
     requestAnimationFrame(this.loop);
+    if (this.contextLost) return;
     const now = performance.now();
-    const dt = Math.min(0.1, (now - this.last) / 1000);
-    this.frameMs = this.frameMs * 0.95 + (now - this.last) * 0.05;
+    const raw = now - this.last;
+    const dt = Math.min(0.1, raw / 1000);
+    this.frameMs = this.frameMs * 0.95 + Math.min(raw, 200) * 0.05;
     this.last = now;
     const t = now / 1000;
-    if (this.started && !this.paused) this.tick(dt, t);
-    else this.idleCam(t);
-    this.render(dt, t);
+    try {
+      if (this.started && !this.paused) this.tick(dt, t);
+      else this.idleCam(t);
+      this.render(dt, t);
+    } catch (e) {
+      console.error(e);
+    }
+    this.adaptResolution(dt);
   };
+
+  /** Динамическое разрешение: тяжело — снижаем, легко — возвращаем (не выше бюджета качества). */
+  private adaptResolution(dt: number) {
+    if (!this.started || this.paused || document.hidden) return;
+    if (this.frameMs > 40) { this.slowT += dt; this.fastT = 0; }
+    else if (this.frameMs < 22) { this.fastT += dt; this.slowT = 0; }
+    else { this.slowT = 0; this.fastT = 0; }
+    if (this.slowT > 2 && this.scale > 0.5) { this.scale = Math.max(0.5, this.scale * 0.85); this.slowT = 0; this.resize(); store.set('scale', this.scale.toFixed(2)); }
+    if (this.fastT > 6 && this.scale < 1) { this.scale = Math.min(1, this.scale * 1.1); this.fastT = 0; this.resize(); store.set('scale', this.scale.toFixed(2)); }
+  }
 
   private idleCam(t: number) {
     // фон за титульным экраном: медленный облёт площади
@@ -728,16 +836,49 @@ function escape(s: string) { return s.replace(/[&<>]/g, (c) => ({ '&': '&amp;', 
 
 // ------------------------------------------------------------------ запуск
 
+/** Экран ошибки графики с понятными шагами и кнопкой перезапуска. */
+function showFatal(text: string, withButton: boolean, details = '') {
+  const el = $('loading');
+  el.style.display = 'flex';
+  el.innerHTML = `<div style="color:#e9c7bf;max-width:min(640px,88vw);text-align:center;letter-spacing:.02em;line-height:1.5;font-size:15px">${text}${details ? `<div style="color:#8e9aa0;font-size:12px;margin-top:10px">${details}</div>` : ''}${withButton ? '<div style="margin-top:16px"><button class="btn gold on" id="restartBtn">Перезапустить игру</button></div>' : ''}</div>`;
+  if (withButton) $('restartBtn').addEventListener('click', () => { store.set('running', '0'); const n = native() as any; if (n?.restartApp) n.restartApp(); else location.reload(); });
+}
+function hideFatal() { $('loading').style.display = 'none'; }
+
+// отмечаем нормальный уход из игры (сворачивание, выход), чтобы отличать от сбоя
+document.addEventListener('visibilitychange', () => { if (document.hidden) store.set('running', '0'); else if ((window as any).__game?.started) store.set('running', '1'); });
+window.addEventListener('pagehide', () => store.set('running', '0'));
+
 (async () => {
   const bar = $('loadbar');
-  try {
-    const g = new Game();
-    (window as any).__game = g;
-    await g.load((f) => { bar.style.width = `${Math.round(f * 100)}%`; });
-    $('loading').style.display = 'none';
-  } catch (e) {
-    console.error(e);
-    $('loading').innerHTML = `<div style="color:#e88;max-width:80vw;text-align:center">Ошибка запуска: ${String((e as Error)?.message ?? e)}<br><br>Нужна поддержка WebGL2.</div>`;
-  }
+  const probe = probeGL();
+  if (crashedLastTime) store.set('running', '0');
+  const attempt = async (n: number): Promise<void> => {
+    try {
+      const g = new Game();
+      (window as any).__game = g;
+      await g.load((f) => { bar.style.width = `${Math.round(f * 100)}%`; });
+      $('loading').style.display = 'none';
+      if (crashedLastTime) {
+        const note = document.createElement('p');
+        note.style.cssText = 'color:#e6c27a;font-size:13px';
+        note.textContent = 'Прошлый запуск оборвался из-за перегрузки графики — включён щадящий режим. Качество можно поднять в меню.';
+        document.querySelector('#title .card')?.appendChild(note);
+      }
+    } catch (e) {
+      console.error(e);
+      // старый контекст мог ещё не освободиться — пробуем ещё раз
+      if (n < 2) { await new Promise((r) => setTimeout(r, 1200)); return attempt(n + 1); }
+      const why = !probe.webgl2
+        ? (probe.webgl1
+          ? 'Ваш системный WebView не даёт WebGL2 (есть только WebGL1). Обновите «Android System WebView» и «Chrome» в Google Play.'
+          : 'Системный WebView сейчас не даёт доступ к 3D-графике.')
+        : 'Не удалось создать 3D-контекст.';
+      showFatal(`${why}<br><br>Если до этого был белый экран или сбой графики — полностью закройте игру (смахните из списка недавних приложений) и откройте снова: Android блокирует 3D до перезапуска приложения. Щадящая графика уже включена.`, true,
+        `${String((e as Error)?.message ?? e)} • WebGL2: ${probe.webgl2 ? 'да' : 'нет'} • WebGL1: ${probe.webgl1 ? 'да' : 'нет'}${probe.gpu ? ' • ' + probe.gpu : ''}`);
+      store.set('quality', 'low');
+    }
+  };
+  await attempt(0);
   void BUILDINGS; void LOW_OBSTACLES;
 })();

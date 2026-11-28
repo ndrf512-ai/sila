@@ -2,6 +2,8 @@ package com.silovoy.otryad;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -88,7 +90,7 @@ public class MainActivity extends Activity {
         WebView.setWebContentsDebuggingEnabled(true);
         webView = new WebView(this);
         webView.setBackgroundColor(Color.BLACK);
-        webView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        // без setLayerType(HARDWARE): на части устройств он даёт белый экран у WebGL-содержимого
         setContentView(webView);
         hideSystemUi();
 
@@ -344,6 +346,28 @@ public class MainActivity extends Activity {
                 Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
                 if (v != null && v.hasVibrator()) v.vibrate(Math.max(5, Math.min(200, ms)));
             } catch (Exception e) { /* нет вибромотора */ }
+        }
+
+        /** Полный перезапуск процесса: после сбоя видеодрайвера WebView блокирует WebGL до перезапуска. */
+        @JavascriptInterface
+        public void restartApp() {
+            ui.post(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        Intent i = getPackageManager().getLaunchIntentForPackage(getPackageName());
+                        if (i != null) {
+                            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                            PendingIntent pi = PendingIntent.getActivity(MainActivity.this, 1, i,
+                                    PendingIntent.FLAG_CANCEL_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+                            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                            if (am != null) am.set(AlarmManager.RTC, System.currentTimeMillis() + 400, pi);
+                        }
+                    } catch (Exception e) { /* перезапустит пользователь */ }
+                    finishAffinity();
+                    android.os.Process.killProcess(android.os.Process.myPid());
+                }
+            });
         }
 
         @JavascriptInterface

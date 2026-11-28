@@ -399,7 +399,8 @@ export class City {
     this.root.add(poles, heads, bulbs, pools);
     pools.renderOrder = 1;
     // пул реальных источников света — ставим у ближайших к игроку фонарей
-    const count = this.quality === 'low' ? 2 : this.quality === 'mid' ? 4 : 6;
+    // каждый точечный свет удорожает все материалы — на телефоне их нет вовсе
+    const count = this.quality === 'low' ? 0 : this.quality === 'mid' ? 2 : 5;
     for (let i = 0; i < count; i++) {
       const l = new THREE.PointLight(0xffa255, 14, 20, 1.6);
       l.castShadow = false;
@@ -491,7 +492,7 @@ export class City {
     };
     mk(bx - 3, 3.24, bz - 0.5, 'b', 0); mk(bx - 3, 3.24, bz + 0.5, 'r', 0.5);
     mk(pcm.position.x - 0.2, 1.72, pcm.position.z - 0.45, 'b', 0.25); mk(pcm.position.x - 0.2, 1.72, pcm.position.z + 0.45, 'r', 0.75);
-    if (this.quality !== 'low') {
+    if (this.quality === 'high') {
       for (const c2 of [0x3060ff, 0xff3030]) {
         const l = new THREE.PointLight(c2, 0, 14, 2);
         l.position.set(bx - 3, 3.6, bz);
